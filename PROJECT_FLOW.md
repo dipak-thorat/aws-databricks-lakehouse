@@ -14,7 +14,11 @@
 
 Diamonds show decisions, cylinders show storage and dashed arrows show retry paths. This design uses synthetic examples. Managed cloud services require separate validation.
 
+Run `python test_workflow_output.py` from the repository root to check the SQL results below against fresh synthetic data.
+
 ### Storage and consumers
+
+Auto Loader tracks files. Delta MERGE chooses transaction versions. The local runner uses file digests and SQLite views. Four current IDs yield two successful debit groups. Replay leaves both currencies unchanged.
 
 The job takes source, state and catalog as parameters. The example uses s3://demo-bucket/transactions/ as source. Unity Catalog resolves the physical locations of the named Delta tables.
 
@@ -81,6 +85,8 @@ from delta.tables import DeltaTable
  .whenNotMatchedInsertAll().execute())
 ```
 
+**Expected Delta effect** · Transaction 1001 becomes 6,000,000 cents. Replaying it does not add a second row. This excerpt requires a configured Spark session and was not run in the local SQLite check.
+
 An identical replay satisfies neither update nor insert. This Spark SQL calculation uses the job's temporary `silver` view.
 
 ```sql
@@ -92,10 +98,14 @@ GROUP BY customer_id, business_date, currency
 ORDER BY currency;
 ```
 
-| Customer | Day | Currency | Transactions | Spending in cents |
-|---|---|---|---:|---:|
-| C1 | 2026-01-01 | INR | 1 | 6000000 |
-| C1 | 2026-01-01 | USD | 1 | 1025 |
+**Observed SQLite output**
+
+```text
+customer_id | business_date | currency | transactions | spending_cents
+C1 | 2026-01-01 | INR | 1 | 6000000
+C1 | 2026-01-01 | USD | 1 | 1025
+```
+
 
 ## 4. Recovery and monitoring plan
 
