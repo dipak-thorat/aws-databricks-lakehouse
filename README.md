@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/thoratdataengineer-gif/aws-databricks-lakehouse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thoratdataengineer-gif/aws-databricks-lakehouse/actions/workflows/ci.yml)
 
+**[Project flow and worked example](PROJECT_FLOW.md)** · Follow transaction 1001 from an S3 file to a corrected daily Delta report.
+
 Track late corrections in an append-only transaction feed. The final report contains a single INR debit of 60,000.00 and one USD debit of 10.25. Moving an event between groups removes the old contribution.
 
 ```mermaid
