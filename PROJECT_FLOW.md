@@ -8,25 +8,24 @@
 
 ## 1. Separate file progress from record versions
 
-Follow the numbered steps down each panel. Side branches show controls, exceptions and recovery. The architecture describes the intended deployment. Sample results use synthetic records.
+[![AWS Databricks Lakehouse flowchart with decisions and recovery paths](workflow.svg)](workflow.svg)
 
-### 1. Ingest S3 files with Auto Loader
+[Open the full-size flowchart](workflow.svg) · [lakehouse.py](lakehouse.py) · [spark_job.py](spark_job.py) · [gold.sql](gold.sql)
 
-[![Ingest S3 files with Auto Loader, steps 1 to 5](workflow-1.svg)](workflow-1.svg)
+Diamonds show decisions, cylinders show storage and dashed arrows show retry paths. This design uses synthetic examples. Managed cloud services require separate validation.
 
-[Open full size](workflow-1.svg) · [Read the code](lakehouse.py)
+### Storage and consumers
 
-### 2. Select the latest transaction
+The job takes source, state and catalog as parameters. The example uses s3://demo-bucket/transactions/ as source. Unity Catalog resolves the physical locations of the named Delta tables.
 
-[![Select the latest transaction, steps 6 to 10](workflow-2.svg)](workflow-2.svg)
-
-[Open full size](workflow-2.svg) · [Read the code](spark_job.py)
-
-### 3. Rebuild and check daily spending
-
-[![Rebuild and check daily spending, steps 11 to 15](workflow-3.svg)](workflow-3.svg)
-
-[Open full size](workflow-3.svg) · [Read the code](gold.sql)
+| Handoff | Writer | Location and format | Reader and purpose |
+|---|---|---|---|
+| Landing | Transaction producer | source/full.csv and source/changes.csv · headered CSV in S3 | Databricks Auto Loader reads new files and records the source path. |
+| Progress | Auto Loader and Structured Streaming | state/schema and state/bronze · schema metadata and checkpoint files | The next run resumes file discovery. This state tracks files, not transaction revisions. |
+| Bronze | Auto Loader in availableNow mode | catalog.bronze.transactions · append-only Delta history | PySpark scans retained rows and stops if rescued fields indicate schema drift. |
+| Rejects | PySpark validation | catalog.bronze.rejected · Delta overwrite | Review invalid rows and reasons. Conflicting versions stop the transform before publication. |
+| Silver | silver.sql and Delta MERGE | catalog.silver.transactions · one Delta row per transaction_id | Spark opens the committed table as view silver. The newest modified time and sequence win. |
+| Gold | gold.sql | catalog.gold.daily · replaced Delta table by customer, date and currency | An analyst can query successful debit counts and spending_cents. A corrected INR debit replaces 50,000 with 60,000. USD 10.25 remains separate. |
 
 <details>
 <summary>Read all 15 steps as text</summary>

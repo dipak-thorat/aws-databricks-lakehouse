@@ -8,25 +8,13 @@ Track late corrections in an append-only transaction feed. The final report cont
 
 ## Detailed workflow
 
-Follow the numbered steps down each panel. Side branches show controls, exceptions and recovery. The architecture describes the intended deployment. Sample results use synthetic records.
+[![AWS Databricks Lakehouse flowchart with decisions and recovery paths](workflow.svg)](workflow.svg)
 
-### 1. Ingest S3 files with Auto Loader
+[Open the full-size flowchart](workflow.svg) · [lakehouse.py](lakehouse.py) · [spark_job.py](spark_job.py) · [gold.sql](gold.sql)
 
-[![Ingest S3 files with Auto Loader, steps 1 to 5](workflow-1.svg)](workflow-1.svg)
+Diamonds show decisions, cylinders show storage and dashed arrows show retry paths. This design uses synthetic examples. Managed cloud services require separate validation.
 
-[Open full size](workflow-1.svg) · [Read the code](lakehouse.py)
-
-### 2. Select the latest transaction
-
-[![Select the latest transaction, steps 6 to 10](workflow-2.svg)](workflow-2.svg)
-
-[Open full size](workflow-2.svg) · [Read the code](spark_job.py)
-
-### 3. Rebuild and check daily spending
-
-[![Rebuild and check daily spending, steps 11 to 15](workflow-3.svg)](workflow-3.svg)
-
-[Open full size](workflow-3.svg) · [Read the code](gold.sql)
+[Storage and consumers](PROJECT_FLOW.md#storage-and-consumers)
 
 ## Performance and operations
 
