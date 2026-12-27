@@ -6,6 +6,13 @@
 
 Track late corrections in an append-only transaction feed. The final report contains a single INR debit of 60,000.00 and one USD debit of 10.25. Moving an event between groups removes the old contribution.
 
+<!-- controls -->
+**22 local tests passed** · [Failure and recovery example](PROJECT_FLOW.md#release-controls) · [Test code](test_controls.py)
+
+How does a correction move between reporting groups? A change to 1001 affects just the INR group. The local comparison rebuilds both currency groups and checks that refreshing one gives the same answer. The second case moves a debit between currencies and removes the last debit. It checks both the old and new groups.
+
+<!-- end controls -->
+
 ## Detailed workflow
 
 [![AWS Databricks Lakehouse flowchart with decisions and recovery paths](workflow.svg)](workflow.svg)
@@ -75,7 +82,7 @@ python -m unittest -v
 **Observed output summary**
 
 ```text
-Ran 19 tests in 0.042s
+Ran 22 tests in 0.043s
 
 OK
 ```
@@ -121,14 +128,14 @@ The second pipeline run prints replay for each input and preserves the report in
 
 ## Databricks runbook
 
-Configure a dedicated Unity Catalog catalog with bronze, silver and gold schemas. Grant read access to the source and write access to a separate checkpoint location. Use a classic cluster with Python UDF support and a single concurrent job. Keep contract.py, spark_job.py and the SQL files beside lakehouse.py in a Git folder. Call from a notebook with approved paths.
+Configure a dedicated Unity Catalog catalog with bronze, silver and gold schemas. Grant read access to the source and write access to a separate checkpoint location. Use a classic cluster with Python UDF support and a single concurrent job. Keep contract.py, incremental.py, spark_job.py and the SQL files beside lakehouse.py in a Git folder. Call from a notebook with approved paths.
 
 ```python
 from lakehouse import run
 run(spark, "finance_demo", source_uri, checkpoint_uri)
 ```
 
-Auto Loader appends new CSV files to Bronze with source paths. Keep the checkpoint across retries. Review rescued data before continuing after schema drift. The job validates all retained history and merges newer versions into Silver. It rebuilds Gold from the committed Silver state. Delta transactions apply to individual tables. If Gold fails after Silver, retry the job and check the report before downstream use. The full history scan is intentional for small demonstrations. At scale, maintain a version ledger and refresh both old and new grouping keys.
+Auto Loader appends new CSV files to Bronze with source paths. Keep the checkpoint across retries. Review rescued data before continuing after schema drift. The job validates all retained history and merges newer versions into Silver. It bootstraps Gold once, then uses Silver Change Data Feed (CDF) to refresh affected groups. Delta transactions apply to individual tables. If Gold fails after Silver, retry the job and check the report before downstream use. The full history scan is intentional for small demonstrations. The Bronze scan still checks historical conflicts. Gold refreshes both old and new grouping keys.
 
 ## Scope
 

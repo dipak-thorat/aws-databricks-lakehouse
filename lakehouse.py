@@ -3,6 +3,9 @@ import re
 from spark_job import F, FIELDS, transform
 
 
+from incremental import refresh, validate_rescue
+
+
 def run(spark, catalog, source, state):
     if not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", catalog):
         raise ValueError("invalid catalog")
@@ -16,17 +19,19 @@ def run(spark, catalog, source, state):
     (raw.writeStream.format("delta").option("checkpointLocation", state + "/bronze")
      .trigger(availableNow=True).toTable(bronze).awaitTermination())
     history = spark.table(bronze)
-    if "_rescued_data" in history.columns and history.where("_rescued_data IS NOT NULL").take(1):
-        raise ValueError("schema drift in Bronze, review rescued data before publication")
+    validate_rescue(history.columns, "_rescued_data" in history.columns and
+                    bool(history.where("_rescued_data IS NOT NULL").take(1)))
     latest, _, rejected = transform(spark, history, {})
     rejected.write.format("delta").mode("overwrite").saveAsTable(catalog + ".bronze.rejected")
     if not spark.catalog.tableExists(target):
-        latest.limit(0).write.format("delta").saveAsTable(target)
+        latest.limit(0).write.format("delta").option("delta.enableChangeDataFeed", "true").saveAsTable(target)
+    else:
+        from delta.tables import DeltaTable
+        props = DeltaTable.forName(spark, target).detail().first().properties
+        if props.get("delta.enableChangeDataFeed") != "true":
+            spark.sql(f"ALTER TABLE {target} SET TBLPROPERTIES ('delta.enableChangeDataFeed'='true')")
     merge_latest(spark, latest, target)
-    spark.table(target).createOrReplaceTempView("silver")
-    from spark_job import ROOT
-    spark.sql(f"CREATE OR REPLACE TABLE {catalog}.gold.daily USING DELTA AS " +
-              (ROOT / "gold.sql").read_text())
+    refresh(spark, target, catalog + ".gold.daily", catalog + ".gold.daily_progress")
 
 
 def merge_latest(spark, latest, target):

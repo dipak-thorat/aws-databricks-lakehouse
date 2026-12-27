@@ -28,8 +28,8 @@ The job takes source, state and catalog as parameters. The example uses s3://dem
 | Progress | Auto Loader and Structured Streaming | state/schema and state/bronze · schema metadata and checkpoint files | The next run resumes file discovery. This state tracks files, not transaction revisions. |
 | Bronze | Auto Loader in availableNow mode | catalog.bronze.transactions · append-only Delta history | PySpark scans retained rows and stops if rescued fields indicate schema drift. |
 | Rejects | PySpark validation | catalog.bronze.rejected · Delta overwrite | Review invalid rows and reasons. Conflicting versions stop the transform before publication. |
-| Silver | silver.sql and Delta MERGE | catalog.silver.transactions · one Delta row per transaction_id | Spark opens the committed table as view silver. The newest modified time and sequence win. |
-| Gold | gold.sql | catalog.gold.daily · replaced Delta table by customer, date and currency | An analyst can query successful debit counts and spending_cents. A corrected INR debit replaces 50,000 with 60,000. USD 10.25 remains separate. |
+| Silver | silver.sql and Delta MERGE | catalog.silver.transactions · one Delta row per transaction_id | Spark pins a Delta version and reads changes after the last published version. The newest modified time and sequence win. |
+| Gold | incremental.py | catalog.gold.daily · Delta merge by customer, date and currency | An analyst can query successful debit counts and spending_cents. A corrected INR debit replaces 50,000 with 60,000. USD 10.25 remains separate. |
 
 <details>
 <summary>Read all 15 steps as text</summary>
@@ -44,10 +44,10 @@ The job takes source, state and catalog as parameters. The example uses s3://dem
 8. **Ambiguous version?** — Require one payload per ID, modification time and sequence. *Yes • stop* — Resolve conflicting values at the source. Empty valid history also stops the job.
 9. **Rank each transaction** — Use ROW_NUMBER ordered by modified DESC, then seq DESC. *SQL* — silver.sql keeps rank 1. A higher sequence breaks a timestamp tie.
 10. **Delta MERGE** — Insert unseen IDs and update only when the winner is newer. *Replay* — An identical replay or older update leaves the current debit unchanged.
-11. **Read committed Silver** — Register the Delta target as the Spark SQL silver view. *Boundary* — Silver commits separately. A later report failure can leave Gold behind.
+11. **Read committed Silver** — Read its version and the catalog.gold.daily_progress checkpoint. *Boundary* — Silver commits separately. A later report failure can leave Gold behind.
 12. **Filter spending** — Include only successful debits in the spending calculation. *Excluded* — 1003 failed and 1004 is a credit. Both remain in Silver.
 13. **Group by reporting key** — Sum integer cents by customer, business date and currency. *Correction* — A February update changes the January 1 debit from INR 50,000 to 60,000.
-14. **Replace daily Gold** — Rebuild the table so obsolete reporting groups disappear. *Recovery* — If Gold fails, preserve the checkpoint and repeat from step 01 with one writer.
+14. **Update daily Gold** — Merge affected groups, delete empty groups and save the processed version. *Recovery* — If Gold fails, preserve the checkpoint and repeat from step 01 with one writer.
 15. **Check the report** — Compare current debit totals separately for each currency. *Sample result* — For C1, one INR debit of 60,000.00 and one USD debit of 10.25 remain.
 
 </details>
@@ -56,7 +56,7 @@ The job takes source, state and catalog as parameters. The example uses s3://dem
 2. The job reads all Bronze history, including older files. A rescued field pauses publication for schema review. A malformed amount follows the row rejection path.
 3. [The contract](contract.py) converts money into integer cents. Exact duplicate versions collapse. Two different payloads at the same transaction ID, modification time and sequence are ambiguous, so processing stops before selecting a winner.
 4. [Silver SQL](silver.sql) orders each transaction by descending modification time and sequence. The conditional Delta merge applies only a newer version. The stream checkpoint controls file discovery while the merge controls transaction identity.
-5. [Gold SQL](gold.sql) rebuilds daily spending from current Silver. A correction can change the date, customer, status or currency. Rebuilding removes obsolete groups as well as adding new ones.
+5. [Gold SQL](gold.sql) is the full-refresh baseline. [The Delta refresh](incremental.py) updates affected groups. A correction can change the date, customer, status or currency. Rebuilding removes obsolete groups as well as adding new ones.
 
 ## 2. Trace the sample files
 
@@ -87,7 +87,7 @@ from delta.tables import DeltaTable
 
 **Expected Delta effect** · Transaction 1001 becomes 6,000,000 cents. Replaying it does not add a second row. This excerpt requires a configured Spark session and was not run in the local SQLite check.
 
-An identical replay satisfies neither update nor insert. This Spark SQL calculation uses the job's temporary `silver` view.
+An identical replay satisfies neither update nor insert. The full comparison query uses a temporary `silver` view in the Delta test.
 
 ```sql
 SELECT customer_id, business_date, currency,
@@ -110,7 +110,37 @@ C1 | 2026-01-01 | USD | 1 | 1025
 ## 4. Recovery and monitoring plan
 
 - **Schema drift.** Use `source_file` to locate the affected rows. Resolve the contract and repair the affected Bronze history under review. Adding a clean file alone leaves rescued rows in the scan.
-- **Gold failure after Silver.** Retain the checkpoint and retry with a single writer. The next full history pass can rebuild Gold even when Auto Loader has no new files.
+- **Gold failure after Silver.** Retain the checkpoint and retry with a single writer. Retry from the last confirmed Silver version even when Auto Loader has no new files.
 - **Performance.** Inspect the transaction window sort, shuffle size, Delta files scanned and daily aggregation. Track new file counts separately from history rows scanned. An incremental ingest can still incur a full transformation cost.
 
 [Delta checks](check_delta.py) cover merge behavior. [Reference tests](test_pipeline.py) cover sample outcomes. [Infrastructure notes](infra/README.md) describe the intended environment. No live job metrics are assumed.
+
+<!-- controls -->
+## Release controls
+
+### How does a correction move between reporting groups?
+
+A change to 1001 affects just the INR group. The local comparison rebuilds both currency groups and checks that refreshing one gives the same answer. The second case moves a debit between currencies and removes the last debit. It checks both the old and new groups.
+
+[Delta refresh](incremental.py) · [Crash and replay test](check_delta.py)
+
+```bash
+python test_controls.py
+```
+
+**Observed local output** · Python 3.12, synthetic data. Timing varies.
+
+```text
+test_incremental_vs_full (__main__.Controls.test_incremental_vs_full) ... ok
+test_move_and_remove (__main__.Controls.test_move_and_remove) ... ok
+test_stop_on_drift (__main__.Controls.test_stop_on_drift) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.009s
+
+OK
+```
+
+The first run builds all of Gold. Subsequent runs read Silver CDF between the saved version plus one and a pinned end version. Both update images matter. Recalculate the affected keys from the snapshot, remove empty groups and commit Gold before recording the version in catalog.gold.daily_progress. Retry after a crash by recomputing the same keys. Keep one writer. If CDF retention expires, halt publication, preserve the old checkpoint for investigation and bootstrap from a complete snapshot with a fresh progress table.
+
+The local check compares results and affected group counts. A smaller set of groups does not guarantee fewer files scanned. The Delta CI test changes currency, interrupts publication and compares the replay with gold.sql. Auto Loader and catalog grants require a managed environment.
