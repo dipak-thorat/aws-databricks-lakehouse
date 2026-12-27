@@ -8,20 +8,46 @@
 
 ## 1. Separate file progress from record versions
 
-```mermaid
-flowchart TD
-    A["S3 CSV files"] --> B["Auto Loader availableNow"]
-    S["Schema and checkpoint paths"] --> B
-    B --> C["Bronze Delta with source file"]
-    C --> D{"Rescued fields present?"}
-    D -->|Yes| E["Pause for schema review"]
-    D -->|No| F["Validate complete history"]
-    F -->|Malformed| G["Rejected Delta rows"]
-    F -->|Conflicting version| H["Stop publication"]
-    F -->|Accepted| I["Rank versions by transaction ID"]
-    I --> J["Conditional Silver merge"]
-    J --> K["Rebuild Gold by customer, day and currency"]
-```
+Follow the numbered steps down each panel. Side branches show controls, exceptions and recovery. The architecture describes the intended deployment. Sample results use synthetic records.
+
+### 1. Ingest S3 files with Auto Loader
+
+[![Ingest S3 files with Auto Loader, steps 1 to 5](workflow-1.svg)](workflow-1.svg)
+
+[Open full size](workflow-1.svg) · [Read the code](lakehouse.py)
+
+### 2. Select the latest transaction
+
+[![Select the latest transaction, steps 6 to 10](workflow-2.svg)](workflow-2.svg)
+
+[Open full size](workflow-2.svg) · [Read the code](spark_job.py)
+
+### 3. Rebuild and check daily spending
+
+[![Rebuild and check daily spending, steps 11 to 15](workflow-3.svg)](workflow-3.svg)
+
+[Open full size](workflow-3.svg) · [Read the code](gold.sql)
+
+<details>
+<summary>Read all 15 steps as text</summary>
+
+1. **S3 landing zone** — Receive immutable transaction CSVs with a header. *Input* — The full file has six lines of data. A later file corrects debit 1001.
+2. **Databricks job** — Start one writer with a Spark session and a dedicated catalog. *Setup* — Use separate Bronze, Silver and Gold schemas in Unity Catalog.
+3. **Auto Loader** — Read CSVs with cloudFiles and an explicit string schema. *State* — Keep schema information in state/schema. Capture the source file path.
+4. **Delta Bronze** — Append available files, then wait for availableNow to finish. *Checkpoint* — Reuse state/bronze on retries so the stream remembers processed files.
+5. **Any rescued fields?** — Continue with the full Bronze history only when clean. *Yes • stop* — Review schema drift and repair the affected history before publishing.
+6. **Normalize values** — Validate timestamps, keys, amounts and transaction fields. *Reject* — Send malformed records such as 1005 to the rejected data set.
+7. **Remove exact repeats** — Collapse identical rows before comparing versions. *Example* — Two identical copies of 1001 become one candidate.
+8. **Ambiguous version?** — Require one payload per ID, modification time and sequence. *Yes • stop* — Resolve conflicting values at the source. Empty valid history also stops the job.
+9. **Rank each transaction** — Use ROW_NUMBER ordered by modified DESC, then seq DESC. *SQL* — silver.sql keeps rank 1. A higher sequence breaks a timestamp tie.
+10. **Delta MERGE** — Insert unseen IDs and update only when the winner is newer. *Replay* — An identical replay or older update leaves the current debit unchanged.
+11. **Read committed Silver** — Register the Delta target as the Spark SQL silver view. *Boundary* — Silver commits separately. A later report failure can leave Gold behind.
+12. **Filter spending** — Include only successful debits in the spending calculation. *Excluded* — 1003 failed and 1004 is a credit. Both remain in Silver.
+13. **Group by reporting key** — Sum integer cents by customer, business date and currency. *Correction* — A February update changes the January 1 debit from INR 50,000 to 60,000.
+14. **Replace daily Gold** — Rebuild the table so obsolete reporting groups disappear. *Recovery* — If Gold fails, preserve the checkpoint and repeat from step 01 with one writer.
+15. **Check the report** — Compare current debit totals separately for each currency. *Sample result* — For C1, one INR debit of 60,000.00 and one USD debit of 10.25 remain.
+
+</details>
 
 1. [lakehouse.py](lakehouse.py) requests the files currently available and waits for the stream to finish. The job stores schema information under `state/schema` and progress under `state/bronze`. Each Bronze row records its source file.
 2. The job reads all Bronze history, including older files. A rescued field pauses publication for schema review. A malformed amount follows the row rejection path.

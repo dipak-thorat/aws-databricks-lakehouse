@@ -6,10 +6,27 @@
 
 Track late corrections in an append-only transaction feed. The final report contains a single INR debit of 60,000.00 and one USD debit of 10.25. Moving an event between groups removes the old contribution.
 
-```mermaid
-flowchart LR
-    S3 --> AutoLoader --> Bronze --> Validation --> Silver --> Gold
-```
+## Detailed workflow
+
+Follow the numbered steps down each panel. Side branches show controls, exceptions and recovery. The architecture describes the intended deployment. Sample results use synthetic records.
+
+### 1. Ingest S3 files with Auto Loader
+
+[![Ingest S3 files with Auto Loader, steps 1 to 5](workflow-1.svg)](workflow-1.svg)
+
+[Open full size](workflow-1.svg) · [Read the code](lakehouse.py)
+
+### 2. Select the latest transaction
+
+[![Select the latest transaction, steps 6 to 10](workflow-2.svg)](workflow-2.svg)
+
+[Open full size](workflow-2.svg) · [Read the code](spark_job.py)
+
+### 3. Rebuild and check daily spending
+
+[![Rebuild and check daily spending, steps 11 to 15](workflow-3.svg)](workflow-3.svg)
+
+[Open full size](workflow-3.svg) · [Read the code](gold.sql)
 
 ## Performance and operations
 
