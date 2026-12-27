@@ -4,7 +4,6 @@ from spark_job import F, FIELDS, transform
 
 
 def run(spark, catalog, source, state):
-    from delta.tables import DeltaTable
     if not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", catalog):
         raise ValueError("invalid catalog")
     bronze = catalog + ".bronze.transactions"
@@ -23,11 +22,17 @@ def run(spark, catalog, source, state):
     rejected.write.format("delta").mode("overwrite").saveAsTable(catalog + ".bronze.rejected")
     if not spark.catalog.tableExists(target):
         latest.limit(0).write.format("delta").saveAsTable(target)
-    (DeltaTable.forName(spark, target).alias("t")
-     .merge(latest.alias("s"), "s.transaction_id=t.transaction_id")
-     .whenMatchedUpdateAll(condition="s.modified>t.modified OR (s.modified=t.modified AND s.seq>t.seq)")
-     .whenNotMatchedInsertAll().execute())
+    merge_latest(spark, latest, target)
     spark.table(target).createOrReplaceTempView("silver")
     from spark_job import ROOT
     spark.sql(f"CREATE OR REPLACE TABLE {catalog}.gold.daily USING DELTA AS " +
               (ROOT / "gold.sql").read_text())
+
+
+def merge_latest(spark, latest, target):
+    """Apply one row per key to an initialized Delta table."""
+    from delta.tables import DeltaTable
+    (DeltaTable.forName(spark, target).alias("t")
+     .merge(latest.alias("s"), "s.transaction_id=t.transaction_id")
+     .whenMatchedUpdateAll(condition="s.modified>t.modified OR (s.modified=t.modified AND s.seq>t.seq)")
+     .whenNotMatchedInsertAll().execute())

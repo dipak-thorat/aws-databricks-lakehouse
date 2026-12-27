@@ -1,11 +1,19 @@
 # Corrected spending with Databricks Delta on AWS
 
+[![CI](https://github.com/thoratdataengineer-gif/aws-databricks-lakehouse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thoratdataengineer-gif/aws-databricks-lakehouse/actions/workflows/ci.yml)
+
 Track late corrections in an append-only transaction feed. The final report contains a single INR debit of 60,000.00 and one USD debit of 10.25. Moving an event between groups removes the old contribution.
 
 ```mermaid
 flowchart LR
     S3 --> AutoLoader --> Bronze --> Validation --> Silver --> Gold
 ```
+
+## Performance and operations
+
+[100,000-row SQL comparison](evidence/README.md) · [Query plans and raw trials](evidence/benchmark.json) · [Terraform monitoring](infra/README.md)
+
+The CI benchmark compares the results of both query plans on each trial. Open the Spark job summary for task counts and shuffle metrics. The monitoring configuration is validated separately from a live deployment.
 
 ## Reproduce the result
 
@@ -40,3 +48,7 @@ Auto Loader appends new CSV files to Bronze with source paths. Keep the checkpoi
 ## Scope
 
 This is an independent portfolio implementation using fictional data. Cloud adapters require separately provisioned resources and environment testing. Use isolated storage, scoped roles and encryption. Keep secrets and real records out of Git. The feed supports inserts and corrections. Source deletions require a separate tombstone contract.
+
+## Delta replay test
+
+Run `python check_delta.py` with Java 17, PySpark 3.5.6 and delta-spark 3.3.2. It exercises the Silver merge with a correction, a sequence tie-break, replay and stale input. Auto Loader and Unity Catalog require Databricks.
