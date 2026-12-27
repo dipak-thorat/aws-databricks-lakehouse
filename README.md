@@ -1,0 +1,42 @@
+# Corrected spending with Databricks Delta on AWS
+
+Track late corrections in an append-only transaction feed. The final report contains a single INR debit of 60,000.00 and one USD debit of 10.25. Moving an event between groups removes the old contribution.
+
+```mermaid
+flowchart LR
+    S3 --> AutoLoader --> Bronze --> Validation --> Silver --> Gold
+```
+
+## Reproduce the result
+
+Run from the repository root with Python 3.11 and synthetic data. No cloud account is required for the local runner.
+
+```bash
+python -m unittest -v
+python pipeline.py
+python pipeline.py
+```
+
+The second run prints replay for each input and preserves the report in report.db. Inspect the bronze, batches, versions, silver and gold objects in SQLite. The audit tuple gives input rows, newly recorded versions, rejects and repeated versions. Use `python pipeline.py data/full.csv` in a fresh checkout to inspect the initial state before processing data/changes.csv. See [sample output](example.txt).
+
+## Correctness and recovery
+
+* Input uses the exact CSV header in data/full.csv. Use canonical UTC timestamps and numeric sequences. Monetary columns use integer minor units internally. The sample expects two decimal places.
+* A file digest protects against repeated delivery. The version ledger retains older corrections. Conflicting payloads at the same key, time and sequence stop the batch. A later valid timestamp wins, followed by numeric sequence.
+* The SQLite runner commits each file atomically. Mixed files retain invalid rows with reasons. An entirely invalid file rolls back. The Spark job checks the combined history and writes rejected rows separately.
+* Both paths share contract.py, silver.sql and gold.sql. CI runs the local suite and compares Spark results to SQLite with Java 17, Python 3.11 and PySpark 3.5.6. Run `python check_spark.py` with those dependencies to reproduce the comparison.
+
+## Databricks runbook
+
+Configure a dedicated Unity Catalog catalog with bronze, silver and gold schemas. Grant read access to the source and write access to a separate checkpoint location. Use a classic cluster with Python UDF support and a single concurrent job. Keep contract.py, spark_job.py and the SQL files beside lakehouse.py in a Git folder. Call from a notebook with approved paths.
+
+```python
+from lakehouse import run
+run(spark, "finance_demo", source_uri, checkpoint_uri)
+```
+
+Auto Loader appends new CSV files to Bronze with source paths. Keep the checkpoint across retries. Review rescued data before continuing after schema drift. The job validates all retained history and merges newer versions into Silver. It rebuilds Gold from the committed Silver state. Delta transactions apply to individual tables. If Gold fails after Silver, retry the job and check the report before downstream use. The full history scan is intentional for small demonstrations. At scale, maintain a version ledger and refresh both old and new grouping keys.
+
+## Scope
+
+This is an independent portfolio implementation using fictional data. Cloud adapters require separately provisioned resources and environment testing. Use isolated storage, scoped roles and encryption. Keep secrets and real records out of Git. The feed supports inserts and corrections. Source deletions require a separate tombstone contract.
