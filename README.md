@@ -1,6 +1,6 @@
 # Corrected spending with Databricks Delta on AWS
 
-[![CI](https://github.com/thoratdataengineer-gif/aws-databricks-lakehouse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thoratdataengineer-gif/aws-databricks-lakehouse/actions/workflows/ci.yml)
+[![CI](https://github.com/dipak-thorat/aws-databricks-lakehouse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dipak-thorat/aws-databricks-lakehouse/actions/workflows/ci.yml)
 
 **[Project flow and worked example](PROJECT_FLOW.md)** · Follow transaction 1001 from an S3 file to a corrected daily Delta report.
 
